@@ -48,6 +48,7 @@ export class AvatarStage {
   private readonly skeleton = idleGuide<SkeletonStage>();
   private readonly guides: readonly GuideSlot<Guide>[] = [this.simplified, this.lines, this.skeleton];
   private bodyCounts: { vertices: number; triangles: number } | null = null;
+  private brokenModelUrl = '';
 
   get handle(): AssetHandle | null { return this.asset; }
 
@@ -260,15 +261,27 @@ export class AvatarStage {
     try {
       return await host.assets.load(AVATAR_ASSET_KEY, source);
     } catch (err) {
-      console.warn('Avatar model unavailable, falling back to the MakeHuman body:', err);
+      this.reportBrokenSource(source, err);
       const body = makehumanBody(avatar.params);
       this.bodyCounts = makehumanAvatarCounts(body);
       return host.assets.load(AVATAR_ASSET_KEY, makehumanAvatarSource(body));
     }
   }
 
+  private reportBrokenSource(source: AssetSource, err: unknown): void {
+    const url = source.kind === 'model' ? source.url : undefined;
+    if (!url) {
+      console.warn('Avatar model unavailable, falling back to the MakeHuman body:', err);
+      return;
+    }
+
+    if (this.brokenModelUrl === url) return;
+    this.brokenModelUrl = url;
+    console.warn(`Avatar model "${url}" unavailable, falling back to the MakeHuman body:`, err);
+  }
+
   private async sourceOf(avatar: Avatar): Promise<AssetSource> {
-    if (avatar.source === 'glb' && avatar.glbUrl) {
+    if (avatar.source === 'glb' && avatar.glbUrl && avatar.glbUrl !== this.brokenModelUrl) {
       this.bodyCounts = null;
       return { kind: 'model', url: avatar.glbUrl, targetHeight: avatar.params.heightCm / 100 };
     }

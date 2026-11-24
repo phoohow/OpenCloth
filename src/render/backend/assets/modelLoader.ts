@@ -114,8 +114,12 @@ export async function loadModelFromFile(file: File, opts: LoadModelOptions = {})
 export async function loadModelFromUrl(url: string, opts: LoadModelOptions = {}): Promise<LoadedModel> {
   const response = await fetch(bundledAssetUrl(url));
   if (!response.ok) throw new Error(`Failed to fetch model: ${url} (${response.status})`);
+  const contentType = response.headers.get('content-type') ?? '';
+  if (isMarkup(contentType)) throw missingModelError(url, contentType);
   const buffer = await response.arrayBuffer();
-  const format = detectFormat(url, new Uint8Array(buffer));
+  const bytes = new Uint8Array(buffer);
+  const format = detectFormat(url, bytes);
+  assertModelBytes(url, format, bytes, contentType);
 
   if (format === 'obj') {
     return finishLoaded(new OBJLoader().parse(decodeText(buffer)), 'obj', url, opts, []);
@@ -254,6 +258,33 @@ function assertEmbeddedGltf(text: string, filename: string): void {
 
 function isAbsoluteUri(uri: string): boolean {
   return uri.startsWith('data:') || uri.startsWith('blob:') || /^[a-z]+:/i.test(uri);
+}
+
+function isMarkup(contentType: string): boolean {
+  return /text\/html|application\/xhtml/i.test(contentType);
+}
+
+function isHtmlBody(bytes: Uint8Array): boolean {
+  return new TextDecoder().decode(bytes.slice(0, 64)).trimStart().startsWith('<');
+}
+
+function missingModelError(url: string, contentType: string): Error {
+  return new Error(
+    `Model request returned an HTML page instead of a model: ${url} (content-type: ${contentType || 'unknown'}). `
+    + 'The path most likely does not exist — dev servers fall back to index.html for unknown URLs.',
+  );
+}
+
+function assertModelBytes(url: string, format: ModelFormat, bytes: Uint8Array, contentType: string): void {
+  if (bytes.length === 0) throw new Error(`Model request returned an empty body: ${url}`);
+  if (isHtmlBody(bytes)) throw missingModelError(url, contentType);
+  if (format === 'glb' && !GLB_MAGIC.every((byte, index) => bytes[index] === byte)) {
+    throw new Error(`Model file is not a GLB container: ${url}`);
+  }
+
+  if (format === 'gltf' && !new TextDecoder().decode(bytes.slice(0, 64)).trimStart().startsWith('{')) {
+    throw new Error(`Model file is not a glTF document: ${url}`);
+  }
 }
 
 function decodeText(buffer: ArrayBuffer): string {
